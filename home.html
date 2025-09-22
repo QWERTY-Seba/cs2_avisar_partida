@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>PWA Push Demo</title>
+<link rel="manifest" href="/manifest.json">
+</head>
+<body>
+    <h2>Demo PWA Notificaciones</h2>
+
+    <section id="status">
+        <p>Status ServiceWorker: <span id="status_sw">None</span></p>
+        <p>Status WebSocket: <span id="status_socket">None</span></p>
+        <p>Status Subscripcion: <span id="status_subscripcion">None</span></p>
+        <button onclick="subscribe()">Suscribirse a Notificaciones</button>
+        
+    </section>
+
+    <section id="estados">
+        <p id="timerSpan"></p>
+        <div id="timeout">
+            <button id="btn_timeout">Solicitar Timeout</button>
+        </div>
+    
+    </section>
+
+    <section id="menu" class="oculto">
+        <button id="btn_premier">Premier</button>
+        
+        <button id="btn_competitivo">Competitivo</button>
+        <button id="btn_buscar_partida">Buscar Partida</button>
+
+    </section>
+
+    <section id="confirmar_partida" class="oculto">
+        <h2>Partida Lista</h2>
+        <button id="btn_aceptar_partida">Aceptar</button>
+        <button>Rechazar</button>
+    </section>
+
+    <section id="seleccion_mapas" class="oculto"></section>
+
+    <section id="config">
+        <ul id="lista-imagenes" class="lista"></ul>
+    
+    </section>
+</body>
+
+<style>
+/* Reset básico */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+/* Estilo body */
+body {
+    font-family: Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center; /* Centrar contenido horizontal */
+    justify-content: flex-start;
+    min-height: 100vh;
+    width: 100%;
+    padding: 10px;
+    background-color: #f4f4f4;
+    font-size: 3.5vw;
+}
+
+section{
+  width: 90vw;                 /* 90% del viewport */
+  margin: 0 auto;              /* centrar horizontal */
+  padding: 1rem;               /* respiro interno */
+  box-sizing: border-box;      /* padding incluido en el ancho */
+  line-height: 1.5;            /* legibilidad */
+  overflow-wrap: anywhere;     /* evitar desbordes en palabras largas */
+  word-break: break-word;      /* romper palabras si es necesario */
+
+
+}
+
+.lista {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  width: 220px;
+}
+
+.lista li {
+  margin: 8px 0;
+  padding: 4px;
+  border: 2px solid #ccc;
+  border-radius: 8px;
+  background: white;
+  cursor: grab;
+  display: flex;
+  justify-content: center;
+}
+
+.lista li.dragging {
+  opacity: 0.5;
+}
+
+.lista img {
+  max-width: 200px;
+  border-radius: 4px;
+}
+
+section {
+    overflow: hidden;
+    transition: max-height 0.3s ease, opacity 0.3s ease;
+    max-height: 1000px; /* suficientemente grande para la sección visible */
+    opacity: 1;
+}
+
+section.oculto {
+    max-height: 0;
+    opacity: 0;
+    pointer-events: none; /* evita interacciones mientras está oculto */
+}
+button {
+    width: 40vw;
+    height: 5vh;
+    font-size: 3.5vw;
+}
+
+</style>
+
+<script>
+
+let sw_status = document.getElementById("status_sw")
+let subscripcion_status = document.getElementById("status_subscripcion")
+
+function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - base64String.length % 4) % 4);
+    const base64 = (base64String + padding)
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+
+    const rawData = atob(base64);
+    return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
+}
+
+let reg;
+let existingSub;
+
+
+async function validar_sw(){
+    try {
+        reg = await navigator.serviceWorker.register('/service-worker.js');       
+        if(reg){
+            sw_status.innerText = "OK";
+        }
+
+        const existingSub = await reg.pushManager.getSubscription();
+        if (existingSub) {
+            subscripcion_status.innerText = "OK suscrito";
+        }else {
+            subscripcion_status.innerText = "No suscrito";
+        }
+
+    } catch (error) {
+        console.error("Error al registrar o verificar SW:", error);
+        sw_status.innerText = "Error";
+        subscripcion_status.innerText = "Error";
+    }
+
+}
+//TALVEZ MOVER ESTO PARA EVITAR QUE RETRASE LA CARGA DE LA PAGINA
+validar_sw()
+//EJECUTAR APENAS SE CARGUE LA PAGINA
+async function subscribe() {
+    if (!'serviceWorker' in navigator) {
+        alert("El Service Worker aún no está listo");
+        return;
+    }
+    if (existingSub) {
+        alert("Ya estás suscrito");
+        return;
+    }
+
+    try {
+        // 1. Obtener la clave pública desde el servidor
+        const resp = await fetch("/vapidPublicKey");
+        const data = await resp.json();
+        const publicKey = data.publicKey;
+
+        // 2. Suscribirse
+        const sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey)
+        });
+
+        // 3. Enviar la suscripción al backend
+        await fetch('/subscribe', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(sub)
+        });
+
+        console.log("Suscripción nueva:", sub);
+        subscripcion_status.innerText = "OK suscrito";
+    } catch (err) {
+        console.error("Error en subscribe:", err);
+    }
+}
+
+
+function mostrarSeccion(id) {
+    const sec = document.getElementById(id);
+    if (!sec) return;
+    sec.classList.remove("oculto");
+}
+
+function ocultarSeccion(id) {
+    const sec = document.getElementById(id);
+    if (!sec) return;
+    sec.classList.add("oculto");
+}
+
+
+const isHttps = window.location.protocol === "https:";
+
+
+
+let elementos  = {}
+let div_estados = document.getElementById("estados")
+let div_timeout = document.getElementById("timeout")
+let estados = {}
+
+    //CAMBIAR A ALGO ESPECIFICO PARA CADA ELEMENTO
+    // Función para renderizar el estado
+    function renderEstado() {
+        
+        const atributos = ["juego_abierto","estado","en_partida","idle","ronda_actual","modo_competitivo","ultimo_timespam","mapa_actual","sub_estado"]
+        for (const key of atributos) {
+            const item = document.createElement("div");
+            item.id = `${key}`
+            item.className = "estado-item";
+            div_estados.appendChild(item);
+            
+        }
+    }
+
+    function actualizar_estados(nuevoEstado){
+        estados = nuevoEstado
+        
+        if(nuevoEstado["en_partida"]){
+            mostrarSeccion("timeout")
+        }else{
+            ocultarSeccion("timeout")
+        }
+
+        if(nuevoEstado["estado"] == "menu" && nuevoEstado["sub_estado"] == null){
+            mostrarSeccion("menu")
+        }else{
+            ocultarSeccion("menu")
+        }
+
+        if(nuevoEstado["estado"] == "menu" && nuevoEstado["sub_estado"] == "confirmar_partida"){
+            mostrarSeccion("confirmar_partida")
+        }else{
+            ocultarSeccion("confirmar_partida")
+        }
+            
+
+        for (const key in nuevoEstado) {
+            let elemento = document.getElementById(`${key}`)
+            elemento.innerHTML = `${key} ${nuevoEstado[key]}`;
+            
+        }
+
+    }
+
+      renderEstado();
+
+
+
+    
+    // Cronómetro
+    function startTimer() {
+        const timerElement = document.getElementById("timerSpan");
+        if (!timerElement) return;
+
+        setInterval(() => {
+            if (!estados.ultimo_timespam) {
+                timerElement.textContent = 0;
+                return;
+            }
+
+            const now = Math.floor(Date.now() / 1000); // timestamp actual en segundos
+            const last = parseInt(estados.ultimo_timespam); // timestamp enviado desde servidor en segundos
+
+            let total = 0;
+            if (estados.estado === "jugando") {
+                total = 115 - (now - last);
+            } else if (estados.estado === "bomba_plantada") {
+                total = 40 - (now - last);
+            }
+
+            const min = Math.floor(total / 60);
+            const sec = total % 60;
+    
+            timerElement.textContent = total > 0 ? `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}` : 0;
+        }, 1000);
+    }
+
+    startTimer()
+
+let div_mapas = document.getElementById("seleccion_mapas")
+
+const imgs = {};
+function mostrarMapa(nombreMapa, base64){
+    let img = imgs[nombreMapa];
+
+    if (!img){
+        img = document.createElement("img");
+        img.alt = nombreMapa;
+        img.style.maxWidth = "200px";
+        img.style.cursor = "pointer"; // indicamos que es clickeable
+
+        // Listener que envía mensaje al servidor
+        img.addEventListener("click", () => {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({
+                    accion: "mapa_seleccionado",
+                    mapa: nombreMapa
+                }))
+            };
+        })
+
+        div_mapas.appendChild(img);
+        imgs[nombreMapa] = img;
+    };
+
+        
+    img.src = "data:image/png;base64," + base64;
+}
+    
+
+let socket = null;
+let texto_status_socket = document.getElementById("status_socket");
+let btn_timeout = document.getElementById("btn_timeout");
+
+btn_timeout.onclick = () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send("SOLICITAR_TIMEOUT");
+    }
+};
+
+document.getElementById("btn_premier").onclick = () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+                    accion: "seleccionar_premier"
+                }))
+    }
+};
+
+document.getElementById("btn_competitivo").onclick = () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+                    accion: "seleccionar_competitivo"
+                }))
+    }
+};
+
+document.getElementById("btn_buscar_partida").onclick = () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+                    accion: "buscar_partida"
+                }))
+    }
+};
+
+document.getElementById("btn_aceptar_partida").onclick = () => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+                    accion: "aceptar_partida"
+                }))
+    }
+};
+
+let socketUrl;
+let ua = navigator.userAgent.toLowerCase();
+
+
+if (ua.includes("android") || ua.includes("ios")) {
+    // Accediendo desde celular → usa IP LAN de tu PC
+    socketUrl = "wss://192.168.18.178:54545";
+} else {
+    // Desde el PC (localhost para debug)
+    socketUrl = "wss://localhost:54545";
+}
+
+
+
+// Función para conectar socket
+function conectarSocket() {
+    if (!socket || socket.readyState === WebSocket.CLOSED) {
+        socket = new WebSocket(socketUrl);
+
+        socket.onopen = () => {
+            texto_status_socket.innerText = "Open";
+        };
+
+        socket.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+
+                if (data.estados) {
+                    actualizar_estados(data.estados);
+                }
+
+                if (data.mapas) {
+                    mostrarSeccion("seleccion_mapas");
+
+                    for (const [mapa, base64] of Object.entries(data.mapas)) {
+                        mostrarMapa(mapa, base64);
+                    }
+                } else {
+                    ocultarSeccion("seleccion_mapas");
+                }
+            } catch (e) {
+                console.error("Error parseando mensaje:", e);
+            }
+        };  
+
+        socket.onclose = () => {
+            texto_status_socket.innerText = "Closed";
+        };
+        socket.onerror = () => {
+            texto_status_socket.innerText = "Error";
+        };
+    }
+}
+
+
+window.addEventListener("focus", conectarSocket);
+// Conectar al cargar la página
+conectarSocket();
+
+
+
+
+
+</script>
+
+</html>
